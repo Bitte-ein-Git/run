@@ -1,0 +1,74 @@
+name: Update MAS release hash
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"   # every 6 hours
+  workflow_dispatch:        # manual trigger
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch current hash + commit from get.activated.win
+        id: official
+        run: |
+          OFFICIAL=$(curl -fsSL https://get.activated.win/)
+          
+          # extract commit hash (appears in all three URLs)
+          COMMIT=$(echo "$OFFICIAL" | grep -oE 'Microsoft-Activation-Scripts/[a-f0-9]{40}' | head -1 | cut -d/ -f2)
+          if [ -z "$COMMIT" ]; then
+            COMMIT=$(echo "$OFFICIAL" | grep -oE 'version=[a-f0-9]{40}' | head -1 | cut -d= -f2)
+          fi
+          if [ -z "$COMMIT" ]; then
+            COMMIT=$(echo "$OFFICIAL" | grep -oE 'id=[a-f0-9]{40}' | head -1 | cut -d= -f2)
+          fi
+          
+          # extract releaseHash
+          HASH=$(echo "$OFFICIAL" | grep -oE "\$releaseHash = '[A-F0-9]{64}'" | head -1 | sed "s/.*'\([A-F0-9]*\)'.*/\1/")
+          
+          if [ -z "$COMMIT" ] || [ -z "$HASH" ]; then
+            echo "Could not extract COMMIT or HASH"
+            exit 1
+          fi
+          
+          echo "commit=$COMMIT" >> $GITHUB_OUTPUT
+          echo "hash=$HASH" >> $GITHUB_OUTPUT
+          echo "Found commit: $COMMIT"
+          echo "Found hash:   $HASH"
+
+      - name: Patch index.html (keep all customisations)
+        run: |
+          COMMIT="${{ steps.official.outputs.commit }}"
+          HASH="${{ steps.official.outputs.hash }}"
+          
+          # only replace the 40-char commit hashes inside the three URLs
+          # and the $releaseHash value – everything else stays untouched
+          sed -i -E \
+            -e "s|(Microsoft-Activation-Scripts/)[a-f0-9]{40}|\1${COMMIT}|g" \
+            -e "s|(version=)[a-f0-9]{40}|\1${COMMIT}|g" \
+            -e "s|(commit/)[a-f0-9]{40}|\1${COMMIT}|g" \
+            -e "s|(id=)[a-f0-9]{40}|\1${COMMIT}|g" \
+            -e "s|(\\\$releaseHash = ')[A-F0-9]{64}'|\1${HASH}'|" \
+            index.html
+          
+          echo "--- diff after patch ---"
+          git diff -- index.html || true
+
+      - name: Commit & push if changed
+        run: |
+          if git diff --quiet -- index.html; then
+            echo "No changes – hash already up to date"
+            exit 0
+          fi
+          
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git commit -m "chore: update MAS release hash + commit ($(date -u +%Y-%m-%d))"
+          git push
