@@ -2,8 +2,8 @@ name: Update MAS release hash
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # every 6 hours
-  workflow_dispatch:        # manual trigger
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -18,22 +18,38 @@ jobs:
       - name: Fetch current hash + commit from get.activated.win
         id: official
         run: |
-          OFFICIAL=$(curl -fsSL https://get.activated.win/)
+          set -e
           
-          # extract commit hash (appears in all three URLs)
-          COMMIT=$(echo "$OFFICIAL" | grep -oE 'Microsoft-Activation-Scripts/[a-f0-9]{40}' | head -1 | cut -d/ -f2)
-          if [ -z "$COMMIT" ]; then
-            COMMIT=$(echo "$OFFICIAL" | grep -oE 'version=[a-f0-9]{40}' | head -1 | cut -d= -f2)
-          fi
-          if [ -z "$COMMIT" ]; then
-            COMMIT=$(echo "$OFFICIAL" | grep -oE 'id=[a-f0-9]{40}' | head -1 | cut -d= -f2)
+          # try both URLs, prefer index.html if available
+          for URL in "https://get.activated.win/index.html" "https://get.activated.win/"; do
+            echo "Trying $URL ..."
+            OFFICIAL=$(curl -fsSL -A "Mozilla/5.0" "$URL" || true)
+            if [ -n "$OFFICIAL" ] && echo "$OFFICIAL" | grep -q "releaseHash"; then
+              echo "Got content from $URL (${#OFFICIAL} bytes)"
+              break
+            fi
+          done
+          
+          if [ -z "$OFFICIAL" ] || ! echo "$OFFICIAL" | grep -q "releaseHash"; then
+            echo "Failed to fetch usable content"
+            exit 1
           fi
           
-          # extract releaseHash
-          HASH=$(echo "$OFFICIAL" | grep -oE "\$releaseHash = '[A-F0-9]{64}'" | head -1 | sed "s/.*'\([A-F0-9]*\)'.*/\1/")
+          # extract 40-char commit (appears multiple times)
+          COMMIT=$(echo "$OFFICIAL" | grep -oE '[a-f0-9]{40}' | head -1)
+          
+          # extract 64-char SHA256 hash that sits next to releaseHash
+          HASH=$(echo "$OFFICIAL" | sed -n "s/.*releaseHash = '\([A-F0-9]\{64\}\)'.*/\1/p" | head -1)
+          
+          # fallback if sed didn't catch it
+          if [ -z "$HASH" ]; then
+            HASH=$(echo "$OFFICIAL" | grep -oE '[A-F0-9]{64}' | head -1)
+          fi
           
           if [ -z "$COMMIT" ] || [ -z "$HASH" ]; then
             echo "Could not extract COMMIT or HASH"
+            echo "----- debug snippet -----"
+            echo "$OFFICIAL" | grep -A5 -B5 -i "releaseHash\|Microsoft-Activation-Scripts" | head -40
             exit 1
           fi
           
@@ -47,18 +63,20 @@ jobs:
           COMMIT="${{ steps.official.outputs.commit }}"
           HASH="${{ steps.official.outputs.hash }}"
           
-          # only replace the 40-char commit hashes inside the three URLs
-          # and the $releaseHash value – everything else stays untouched
+          echo "Patching with COMMIT=$COMMIT  HASH=$HASH"
+          
+          # only touch the commit hashes inside the three download URLs
+          # and the $releaseHash value – everything else stays 1:1
           sed -i -E \
             -e "s|(Microsoft-Activation-Scripts/)[a-f0-9]{40}|\1${COMMIT}|g" \
             -e "s|(version=)[a-f0-9]{40}|\1${COMMIT}|g" \
             -e "s|(commit/)[a-f0-9]{40}|\1${COMMIT}|g" \
             -e "s|(id=)[a-f0-9]{40}|\1${COMMIT}|g" \
-            -e "s|(\\\$releaseHash = ')[A-F0-9]{64}'|\1${HASH}'|" \
+            -e "s|(releaseHash = ')[A-F0-9]{64}'|\1${HASH}'|" \
             index.html
           
           echo "--- diff after patch ---"
-          git diff -- index.html || true
+          git --no-pager diff -- index.html || true
 
       - name: Commit & push if changed
         run: |
