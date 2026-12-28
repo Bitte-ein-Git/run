@@ -1,5 +1,5 @@
 <div  align="center">
-<p><img src="img/run.heyfordy.dev.png" alt="Logo" style="max-width: 25%;"></p>
+<p><img src="https://raw.githubusercontent.com/Bitte-ein-Git/run/refs/heads/main/img/run.heyfordy.de.png" alt="Logo" style="max-width: 25%;"></p>
 
 ---
 <h3>My collection of scripts and tools for automating boring stuff.</h3>
@@ -52,6 +52,11 @@ irm https://win.heyfordy.dev/activate | iex
 3.   You will see the activation options. Choose the activation options highlighted in green. 
 
 4.   That's all
+
+### Download Office 365 Basic (x64, de-DE)
+
+Direct installer:  
+[Office 365 Basic (x64 / de-DE)](https://c2rsetup.officeapps.live.com/c2r/download.aspx?ProductreleaseID=O365AppsBasicRetail&platform=x64&language=de-de&version=O16GA)
 
 ---
 # 2 » Proxmox
